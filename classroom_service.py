@@ -14,7 +14,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
-from googleapiclient.http import MediaIoBaseDownload
+from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
 
 import config
 
@@ -185,6 +185,64 @@ def download_drive_file(file_id: str) -> Path | None:
         while not done:
             _, done = dl.next_chunk()
     return path
+
+
+# ------------------------------------------------------------------ turn-in helpers
+def _turnin_folder_id() -> str:
+    import database  # local import: database doesn't depend on this module
+
+    svc = drive()
+    cached = database.get_state("turnin_folder_id")
+    if cached:
+        try:
+            meta = svc.files().get(fileId=cached, fields="id,trashed").execute()
+            if not meta.get("trashed"):
+                return cached
+        except HttpError:
+            pass
+    folder = svc.files().create(
+        body={"name": config.TURNIN_FOLDER, "mimeType": "application/vnd.google-apps.folder"},
+        fields="id").execute()
+    database.set_state("turnin_folder_id", folder["id"])
+    return folder["id"]
+
+
+def upload_to_drive(path: Path, name: str | None = None) -> dict:
+    """Upload a file into the 'Olivander turn-ins' Drive folder. Returns {id, name, webViewLink}."""
+    name = name or path.name
+    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    media = MediaFileUpload(str(path), mimetype=mime, resumable=False)
+    return drive().files().create(
+        body={"name": name, "parents": [_turnin_folder_id()]},
+        media_body=media, fields="id,name,webViewLink").execute()
+
+
+def find_assignment(query: str, limit: int = 5) -> list[dict]:
+    """Indexed assignments matching `query`, open (no due date / not yet due) ones first."""
+    import database
+
+    words = re.findall(r"[a-z0-9]+", query.lower())
+    if not words:
+        return []
+    seen, items = set(), []
+    for q in [query, *words]:  # whole phrase first, then each word, to widen the candidate pool
+        for i in database.search_items(q, limit=25):
+            if i.get("item_type") == "courseWork" and i["item_id"] not in seen:
+                seen.add(i["item_id"]); items.append(i)
+
+    def score(i: dict) -> int:
+        title = set(re.findall(r"[a-z0-9]+", (i.get("title") or "").lower()))
+        course = set(re.findall(r"[a-z0-9]+", (i.get("course_name") or "").lower()))
+        return sum(2 if w in title else 1 if w in course else 0 for w in words)
+
+    now = datetime.now(timezone.utc).isoformat()[:10]
+    scored = sorted(((score(i), i) for i in items),
+                    key=lambda t: (-t[0], 0 if not t[1].get("due_date") or t[1]["due_date"][:10] >= now else 1))
+    if not scored or scored[0][0] == 0:
+        return []
+    best = scored[0][0]
+    # Only the top-scoring tier: one result means a confident match, several means "ask which".
+    return [i for sc, i in scored if sc == best][:limit]
 
 
 # ------------------------------------------------------------------ extraction

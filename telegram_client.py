@@ -36,14 +36,25 @@ def _chunks(text: str, size: int = MAX_TEXT) -> list[str]:
     return out or [""]
 
 
-def send_text(text: str, reply_to: int | None = None, chat_id: str | None = None) -> list[int]:
+def keyboard(rows: list[list[tuple[str, str]]]) -> dict:
+    """Inline keyboard from rows of (label, target). Targets starting with http are links, else callback data."""
+    return {"inline_keyboard": [[
+        {"text": label, "url": t} if t.startswith("http") else {"text": label, "callback_data": t[:64]}
+        for label, t in row] for row in rows]}
+
+
+def send_text(text: str, reply_to: int | None = None, chat_id: str | None = None,
+              buttons: list[list[tuple[str, str]]] | None = None) -> list[int]:
     """Send (chunked) Markdown text, falling back to plain text if Telegram rejects the markup."""
     ids = []
-    for i, chunk in enumerate(_chunks(text)):
+    chunks = _chunks(text)
+    for i, chunk in enumerate(chunks):
         payload = {"chat_id": chat_id or config.TELEGRAM_CHAT_ID, "text": chunk,
                    "parse_mode": "Markdown", "link_preview_options": {"is_disabled": True}}
         if reply_to and i == 0:
             payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
+        if buttons and i == len(chunks) - 1:
+            payload["reply_markup"] = keyboard(buttons)
         try:
             res = _call("sendMessage", json=payload)
         except RuntimeError as e:
@@ -53,6 +64,27 @@ def send_text(text: str, reply_to: int | None = None, chat_id: str | None = None
             res = _call("sendMessage", json=payload)
         ids.append(res["message_id"])
     return ids
+
+
+def edit_text(message_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
+    payload = {"chat_id": config.TELEGRAM_CHAT_ID, "message_id": message_id, "text": text,
+               "parse_mode": "Markdown", "link_preview_options": {"is_disabled": True}}
+    if buttons:
+        payload["reply_markup"] = keyboard(buttons)
+    try:
+        _call("editMessageText", json=payload)
+    except RuntimeError as e:
+        if "not modified" in str(e).lower():
+            return
+        payload.pop("parse_mode")
+        _call("editMessageText", json=payload)
+
+
+def answer_callback(callback_id: str, text: str = "") -> None:
+    try:
+        _call("answerCallbackQuery", json={"callback_query_id": callback_id, "text": text[:200]})
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def send_chat_action(action: str = "typing") -> None:
@@ -88,7 +120,7 @@ def download_file(file_id: str, dest_dir: Path | None = None) -> Path:
 
 def set_webhook(url: str) -> dict:
     return _call("setWebhook", json={"url": url, "secret_token": config.TELEGRAM_WEBHOOK_SECRET,
-                                     "allowed_updates": ["message"], "drop_pending_updates": True})
+                                     "allowed_updates": ["message", "callback_query"], "drop_pending_updates": True})
 
 
 def set_commands() -> None:
@@ -97,4 +129,5 @@ def set_commands() -> None:
         {"command": "details", "description": "Full details of an assignment: /details <name>"},
         {"command": "done", "description": "Mark assignment submitted: /done <name>"},
         {"command": "poll", "description": "Check Google Classroom now"},
+        {"command": "turnin", "description": "Upload a file for an assignment: /turnin <name>"},
     ]})

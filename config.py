@@ -47,7 +47,9 @@ GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/classroom.announcements.readonly",
     "https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly",
     "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/drive.file",  # upload /turnin files (only files the app creates)
 ]
+TURNIN_FOLDER = "Olivander turn-ins"
 
 
 def is_authorized_chat(chat_id) -> bool:

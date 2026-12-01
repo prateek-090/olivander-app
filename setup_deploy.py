@@ -355,7 +355,7 @@ def set_webhook(url: str) -> None:
     api = f"https://api.telegram.org/bot{token}"
     r = httpx.post(f"{api}/setWebhook", json={"url": f"{url}/webhook/telegram",
                                               "secret_token": e["TELEGRAM_WEBHOOK_SECRET"],
-                                              "allowed_updates": ["message"], "drop_pending_updates": True},
+                                              "allowed_updates": ["message", "callback_query"], "drop_pending_updates": True},
                    timeout=30).json()
     if not r.get("ok"):
         fail(f"setWebhook failed: {r}")
@@ -365,6 +365,7 @@ def set_webhook(url: str) -> None:
         {"command": "details", "description": "Full details: /details <name>"},
         {"command": "done", "description": "Mark submitted: /done <name>"},
         {"command": "poll", "description": "Check Google Classroom now"},
+        {"command": "turnin", "description": "Upload a file for an assignment: /turnin <name>"},
     ]}, timeout=30)
     ok(f"webhook → {url}/webhook/telegram")
 

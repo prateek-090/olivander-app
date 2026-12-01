@@ -32,17 +32,15 @@ def main() -> None:
     if not CREDS.exists():
         raise SystemExit(f"Missing {CREDS}. Download the Desktop OAuth client JSON from Google Cloud.")
     flow = InstalledAppFlow.from_client_secrets_file(str(CREDS), config.GOOGLE_SCOPES)
-    creds = flow.run_local_server(port=0, prompt="consent", access_type="offline",
+    hint = {"login_hint": os.environ["GOOGLE_LOGIN_HINT"]} if os.environ.get("GOOGLE_LOGIN_HINT") else {}
+    creds = flow.run_local_server(port=0, prompt="consent", access_type="offline", **hint,
                                   authorization_prompt_message="\nOpening browser for Google login:\n{url}\n")
     if not creds.refresh_token:
         raise SystemExit("No refresh_token returned. Remove the app at myaccount.google.com/permissions and retry.")
     token_json = json.dumps(json.loads(creds.to_json()), separators=(",", ":"))
     TOKEN.write_text(token_json)
     write_env_value("GOOGLE_TOKEN_JSON", token_json)
-    print("\n✅ Saved token.json and wrote GOOGLE_TOKEN_JSON into .env")
-    print("\nCopy this entire value into Render → Environment → GOOGLE_TOKEN_JSON:\n")
-    print(token_json)
-    print()
+    print("\n✅ Saved token.json and wrote GOOGLE_TOKEN_JSON into .env (run ./deploy.sh to send it to Render)")
 
 
 if __name__ == "__main__":
