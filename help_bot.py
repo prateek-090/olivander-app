@@ -22,7 +22,8 @@ COMMANDS = [
 HELP = (
     "*Olivander* 🪄 — your KIIT Classroom assistant\n\n"
     "*Automatic*\n"
-    "New Classroom assignments are solved by Gemini, double-checked, saved to Notion and sent here as PDFs.\n\n"
+    "Twice a day (6:00 AM and 6:30 PM) I check Classroom. New assignments are solved by Gemini, "
+    "double-checked, saved to Notion and sent here as PDFs. Use /poll to check right now.\n\n"
     "*Commands*\n"
     "/pending — what you haven't submitted yet\n"
     "/details `<name>` — full details, links and due date\n"
@@ -40,7 +41,8 @@ HELP = (
 MANUAL = """Olivander is a personal Telegram bot for one KIIT student. Facts about how it works:
 
 AUTOMATIC
-- Every 10 minutes it checks Google Classroom (all active courses) for new assignments, announcements and materials.
+- Twice a day, at 6:00 AM and 6:30 PM India time (outside class hours), it checks Google Classroom (all active
+  courses) for new assignments, announcements and materials. /poll checks immediately at any time.
 - New assignments are solved by Gemini, then a second strict-examiner Gemini pass reviews and the answer is revised
   until approved. The solution is saved to a Notion page and sent to Telegram as a PDF.
 - Old posts from before the bot was set up are only indexed, never solved or sent.
@@ -56,7 +58,7 @@ COMMANDS
   marks it Submitted on Notion. If the name matches several assignments, the bot shows buttons to pick one.
   Replying /turnin to the bot's own solution PDF needs no name.
 - /done <name> — marks the assignment Submitted on Notion (does not submit on Classroom).
-- /poll — checks Classroom immediately instead of waiting for the 10-minute check.
+- /poll — checks Classroom immediately instead of waiting for the next scheduled check (6:00 AM / 6:30 PM).
 
 OTHER
 - Sending a PDF or photo WITHOUT a /turnin caption makes the bot solve the questions in it.
@@ -68,7 +70,8 @@ LIMITS (be honest about these)
 - The bot can NOT press "Turn in" on Classroom itself: Google only allows that for assignments created by the same
   app, so the student always taps Turn in themselves (via the /turnin link).
 - Telegram bots can only download files up to 20 MB.
-- Free hosting: the very first reply after a quiet period can take ~30-60 seconds while the server wakes up.
+- Free hosting: the server sleeps between checks, so the first reply after a quiet period can take ~1 minute
+  while it wakes up. Later replies are fast.
 - The bot can't see grades or private comments, and can't message teachers.
 """
 

@@ -1,5 +1,6 @@
 """Central configuration loaded from environment variables (.env locally, Render env in prod)."""
 import os
+import tempfile
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -35,7 +36,7 @@ BACKFILL_DAYS = int(_get("BACKFILL_DAYS", "0") or 0)
 
 PUBLIC_URL = _get("PUBLIC_URL") or _get("RENDER_EXTERNAL_URL")
 
-TMP_DIR = Path(_get("TMP_DIR", "/tmp"))
+TMP_DIR = Path(_get("TMP_DIR") or tempfile.gettempdir())
 DOWNLOAD_DIR = TMP_DIR / "downloads"
 SOLUTION_DIR = TMP_DIR / "solutions"
 DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)

@@ -6,10 +6,10 @@ It walks through everything and only asks you to paste keys / press Enter:
   0. (optional) rotate the Telegram bot token
   1. make sure the Google Drive API is enabled
   2. publish the Google OAuth app + re-login so the token never expires
-  3. push the code to a private GitHub repo (gh CLI)
+  3. push the code to a public GitHub repo (no secrets in it); GitHub Actions builds the Docker image
   4. create / update the Render web service with all env vars and wait until it's live
   5. register the Telegram webhook + bot commands
-  6. create the every-10-minutes job on cron-job.org
+  6. create the twice-a-day check jobs on cron-job.org (see POLL_SCHEDULE)
   7. trigger a first poll and say hi on Telegram
 Safe to re-run: every step detects what is already done.
 """
@@ -32,12 +32,23 @@ ROOT = Path(__file__).resolve().parent
 ENV = ROOT / ".env"
 SERVICE_NAME = "olivander"
 REPO_NAME = "olivander-app"
-IMAGE = f"ghcr.io/prateek-090/{REPO_NAME}:latest"  # built by .github/workflows/image.yml
+# When Olivander checks Classroom, in India time: (hour, [minutes]). Each time gets two pings 5 minutes
+# apart: the first wakes the sleeping free server, the second does the check. For every 10 minutes
+# during term, use e.g. [(h, [0, 10, 20, 30, 40, 50]) for h in range(24)].
+POLL_SCHEDULE = [("morning", 6, [0, 5]), ("evening", 18, [30, 35])]
 LOCAL_ONLY_KEYS = {"RENDER_API_KEY", "CRONJOB_API_KEY"}  # never uploaded to Render
 RENDER = "https://api.render.com/v1"
 CRONJOB = "https://api.cron-job.org"
 
 B, G, Y, R, X = "\033[1m", "\033[32m", "\033[33m", "\033[31m", "\033[0m"
+if os.name == "nt":
+    os.system("")  # turns on colour codes in the Windows terminal
+
+
+def image() -> str:
+    """Docker image built by .github/workflows/image.yml under your own GitHub account."""
+    owner = run(["gh", "api", "user", "-q", ".login"]).stdout.strip().lower()
+    return f"ghcr.io/{owner}/{REPO_NAME}:latest"
 
 
 # ------------------------------------------------------------------ helpers
@@ -100,6 +111,16 @@ def run(cmd: list[str], check=True, capture=True) -> subprocess.CompletedProcess
 
 
 # ------------------------------------------------------------------ 0. telegram token
+def ensure_random_secrets() -> None:
+    """Fill in TELEGRAM_WEBHOOK_SECRET and CRON_SECRET with random values if they're empty."""
+    import secrets
+
+    for key in ("TELEGRAM_WEBHOOK_SECRET", "CRON_SECRET"):
+        if not env().get(key):
+            set_env(key, secrets.token_urlsafe(24))
+            ok(f"generated {key}")
+
+
 def rotate_telegram_token() -> None:
     step(0, "Telegram bot token (optional rotation)")
     print("  Your current token was pasted in a chat. To rotate: open @BotFather → /revoke → pick your bot.")
@@ -207,10 +228,12 @@ def push_to_github() -> str:
         sys.exit(1)
     if run(["git", "status", "--porcelain"]).stdout.strip():
         run(["git", "commit", "-q", "-m",
-             "Olivander deploy\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"])
+             "Olivander deploy"])
     run(["git", "branch", "-M", "main"])
     view = run(["gh", "repo", "view", REPO_NAME, "--json", "url", "-q", ".url"], check=False)
     if view.returncode != 0:
+        if "origin" in run(["git", "remote"]).stdout.split():  # e.g. cloned from someone else's repo
+            run(["git", "remote", "remove", "origin"])
         run(["gh", "repo", "create", REPO_NAME, "--public", "--source=.", "--remote=origin", "--push"])
         url = run(["gh", "repo", "view", REPO_NAME, "--json", "url", "-q", ".url"]).stdout.strip()
         ok(f"created public repo {url}")
@@ -283,7 +306,7 @@ def deploy_render(repo_url: str) -> str:
         ok(f"service exists ({svc['serviceDetails'].get('url')}) — updating env vars + redeploying")
         r = _render("PUT", f"/services/{svc['id']}/env-vars", key, json=render_env_vars())
         r.raise_for_status()
-        r = _render("POST", f"/services/{svc['id']}/deploys", key, json={"imageUrl": IMAGE})
+        r = _render("POST", f"/services/{svc['id']}/deploys", key, json={"imageUrl": image()})
         if r.status_code not in (201, 202):
             fail(f"deploy trigger failed: {r.status_code} {r.text[:300]}")
             sys.exit(1)
@@ -293,7 +316,7 @@ def deploy_render(repo_url: str) -> str:
         body = {
             "type": "web_service", "name": SERVICE_NAME, "ownerId": owner["id"],
             # Render runs the public Docker image GitHub builds, so it never needs GitHub access.
-            "image": {"ownerId": owner["id"], "imagePath": IMAGE},
+            "image": {"ownerId": owner["id"], "imagePath": image()},
             "envVars": render_env_vars(),
             "serviceDetails": {
                 "runtime": "image", "plan": "free", "region": "ohio",  # same region as the Neon database (us-east-2)
@@ -370,7 +393,8 @@ def set_webhook(url: str) -> None:
 
 # ------------------------------------------------------------------ 6. cron-job.org
 def setup_cron(url: str) -> None:
-    step(6, "cron-job.org (poll every 10 minutes)")
+    times = ", ".join(f"{h:02d}:{m[0]:02d}" for _, h, m in POLL_SCHEDULE)
+    step(6, f"cron-job.org (check Classroom at {times} India time)")
     key = secret_from_env_or_prompt(
         "CRONJOB_API_KEY",
         "Sign up / log in at cron-job.org, then Settings → API → Create API key (leave IP restriction empty).",
@@ -381,22 +405,29 @@ def setup_cron(url: str) -> None:
     if r.status_code == 401:
         fail("cron-job.org rejected the key. Delete CRONJOB_API_KEY from .env and re-run.")
         sys.exit(1)
+    wanted = {f"Olivander poll {name}": (hour, minutes) for name, hour, minutes in POLL_SCHEDULE}
+    existing = {}
     for j in r.json().get("jobs", []):
-        if j.get("title") == "Olivander poll" or j.get("url", "").startswith(f"{url}/cron/poll"):
-            if j.get("url") != job_url:
-                httpx.patch(f"{CRONJOB}/jobs/{j['jobId']}", headers=h, json={"job": {"url": job_url, "enabled": True}},
-                            timeout=30).raise_for_status()
-            ok(f"cron job already exists (id {j['jobId']})")
-            return
-    body = {"job": {"url": job_url, "enabled": True, "title": "Olivander poll", "saveResponses": False,
-                    "requestMethod": 0, "requestTimeout": 30,
-                    "schedule": {"timezone": "Asia/Kolkata", "expiresAt": 0, "hours": [-1], "mdays": [-1],
-                                 "minutes": [0, 10, 20, 30, 40, 50], "months": [-1], "wdays": [-1]}}}
-    r = httpx.put(f"{CRONJOB}/jobs", headers=h, json=body, timeout=30)
-    if r.status_code != 200:
-        fail(f"cron-job.org create failed: {r.status_code} {r.text[:300]}")
-        sys.exit(1)
-    ok(f"cron job created (id {r.json().get('jobId')}) — every 10 min")
+        if j.get("title") in wanted:
+            existing[j["title"]] = j
+        elif (j.get("title") or "").startswith("Olivander poll") or "/cron/poll" in (j.get("url") or ""):
+            httpx.delete(f"{CRONJOB}/jobs/{j['jobId']}", headers=h, timeout=30).raise_for_status()
+            ok(f"removed old job '{j.get('title')}'")
+        time.sleep(1)  # cron-job.org allows ~1 request/second
+    for title, (hour, minutes) in wanted.items():
+        job = {"url": job_url, "enabled": True, "title": title, "saveResponses": False,
+               "requestMethod": 0, "requestTimeout": 30,
+               "schedule": {"timezone": "Asia/Kolkata", "expiresAt": 0, "hours": [hour], "mdays": [-1],
+                            "minutes": minutes, "months": [-1], "wdays": [-1]}}
+        if title in existing:
+            r = httpx.patch(f"{CRONJOB}/jobs/{existing[title]['jobId']}", headers=h, json={"job": job}, timeout=30)
+        else:
+            r = httpx.put(f"{CRONJOB}/jobs", headers=h, json={"job": job}, timeout=30)
+        if r.status_code != 200:
+            fail(f"cron-job.org failed for '{title}': {r.status_code} {r.text[:300]}")
+            sys.exit(1)
+        ok(f"{title}: {hour:02d}:{minutes[0]:02d} India time")
+        time.sleep(1)
 
 
 # ------------------------------------------------------------------ 7. first poll
@@ -415,6 +446,7 @@ def first_poll(url: str) -> None:
 def main() -> None:
     os.chdir(ROOT)
     print(f"{B}Olivander deploy wizard{X} — paste things when asked, otherwise just press Enter.")
+    ensure_random_secrets()
     rotate_telegram_token()
     ensure_drive_api()
     ensure_oauth_published()
