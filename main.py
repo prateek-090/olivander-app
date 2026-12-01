@@ -16,6 +16,8 @@ import telegram_client
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("main")
+# httpx logs full request URLs, which include the Telegram bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 app = FastAPI(title="Olivander — KIIT Classroom Assistant")
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterator
@@ -97,11 +99,48 @@ SQLITE_SCHEMA = [
 ]
 
 
+# One reused Postgres connection. Opening a new one per query costs ~1s when the
+# app and the database are in different regions.
+_pg_lock = threading.RLock()
+_pg_con = None
+_pg_last_used = 0.0
+
+
+def _pg() -> Any:
+    global _pg_con
+    if _pg_con is not None and not _pg_con.closed and not _pg_con.broken:
+        if time.monotonic() - _pg_last_used < 60:
+            return _pg_con
+        try:  # Neon may have dropped an idle connection
+            _pg_con.execute("SELECT 1")
+            _pg_con.commit()
+            return _pg_con
+        except Exception:  # noqa: BLE001
+            try:
+                _pg_con.close()
+            except Exception:  # noqa: BLE001
+                pass
+    _pg_con = psycopg.connect(config.DATABASE_URL, row_factory=dict_row, connect_timeout=15)
+    return _pg_con
+
+
 @contextmanager
 def _conn() -> Iterator[Any]:
+    global _pg_con, _pg_last_used
     if USE_PG:
-        with psycopg.connect(config.DATABASE_URL, row_factory=dict_row, connect_timeout=15) as con:
-            yield con
+        with _pg_lock:
+            con = _pg()
+            try:
+                yield con
+                con.commit()
+            except BaseException:
+                try:
+                    con.rollback()
+                except Exception:  # noqa: BLE001
+                    _pg_con = None
+                raise
+            finally:
+                _pg_last_used = time.monotonic()
     else:
         con = sqlite3.connect(SQLITE_PATH)
         con.row_factory = sqlite3.Row

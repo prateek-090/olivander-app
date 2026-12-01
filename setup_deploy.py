@@ -296,7 +296,7 @@ def deploy_render(repo_url: str) -> str:
             "image": {"ownerId": owner["id"], "imagePath": IMAGE},
             "envVars": render_env_vars(),
             "serviceDetails": {
-                "runtime": "image", "plan": "free", "region": "singapore",
+                "runtime": "image", "plan": "free", "region": "ohio",  # same region as the Neon database (us-east-2)
                 "healthCheckPath": "/health", "numInstances": 1,
             },
         }
@@ -383,7 +383,7 @@ def setup_cron(url: str) -> None:
         fail("cron-job.org rejected the key. Delete CRONJOB_API_KEY from .env and re-run.")
         sys.exit(1)
     for j in r.json().get("jobs", []):
-        if j.get("url", "").startswith(f"{url}/cron/poll"):
+        if j.get("title") == "Olivander poll" or j.get("url", "").startswith(f"{url}/cron/poll"):
             if j.get("url") != job_url:
                 httpx.patch(f"{CRONJOB}/jobs/{j['jobId']}", headers=h, json={"job": {"url": job_url, "enabled": True}},
                             timeout=30).raise_for_status()
