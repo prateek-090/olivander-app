@@ -36,6 +36,10 @@ REPO_NAME = "olivander-app"
 # apart: the first wakes the sleeping free server, the second does the check. For every 10 minutes
 # during term, use e.g. [(h, [0, 10, 20, 30, 40, 50]) for h in range(24)].
 POLL_SCHEDULE = [("morning", 6, [0, 5]), ("evening", 18, [30, 35])]
+# Keep the free server awake during these hours (India time) so replies are instant instead of a ~30 s
+# wake-up. It pings /ping, which never touches the database. 7-23 ≈ 17 h/day ≈ 530 h/month (free: 750).
+# Set to None to let the server sleep whenever it's idle.
+KEEP_AWAKE_HOURS: tuple[int, int] | None = (7, 23)
 LOCAL_ONLY_KEYS = {"RENDER_API_KEY", "CRONJOB_API_KEY", "BOT_PHOTO_HASH"}  # never uploaded to Render
 RENDER = "https://api.render.com/v1"
 CRONJOB = "https://api.cron-job.org"
@@ -437,19 +441,22 @@ def setup_cron(url: str) -> None:
     if r.status_code == 401:
         fail("cron-job.org rejected the key. Delete CRONJOB_API_KEY from .env and re-run.")
         sys.exit(1)
-    wanted = {f"Olivander poll {name}": (hour, minutes) for name, hour, minutes in POLL_SCHEDULE}
+    wanted = {f"Olivander poll {name}": (job_url, [hour], minutes) for name, hour, minutes in POLL_SCHEDULE}
+    if KEEP_AWAKE_HOURS:
+        first, last = KEEP_AWAKE_HOURS
+        wanted["Olivander keep-awake"] = (f"{url}/ping", list(range(first, last + 1)), [0, 10, 20, 30, 40, 50])
     existing = {}
     for j in r.json().get("jobs", []):
         if j.get("title") in wanted:
             existing[j["title"]] = j
-        elif (j.get("title") or "").startswith("Olivander poll") or "/cron/poll" in (j.get("url") or ""):
+        elif (j.get("title") or "").startswith("Olivander") or "/cron/poll" in (j.get("url") or ""):
             httpx.delete(f"{CRONJOB}/jobs/{j['jobId']}", headers=h, timeout=30).raise_for_status()
             ok(f"removed old job '{j.get('title')}'")
         time.sleep(1)  # cron-job.org allows ~1 request/second
-    for title, (hour, minutes) in wanted.items():
-        job = {"url": job_url, "enabled": True, "title": title, "saveResponses": False,
+    for title, (target, hours, minutes) in wanted.items():
+        job = {"url": target, "enabled": True, "title": title, "saveResponses": False,
                "requestMethod": 0, "requestTimeout": 30,
-               "schedule": {"timezone": "Asia/Kolkata", "expiresAt": 0, "hours": [hour], "mdays": [-1],
+               "schedule": {"timezone": "Asia/Kolkata", "expiresAt": 0, "hours": hours, "mdays": [-1],
                             "minutes": minutes, "months": [-1], "wdays": [-1]}}
         if title in existing:
             r = httpx.patch(f"{CRONJOB}/jobs/{existing[title]['jobId']}", headers=h, json={"job": job}, timeout=30)
@@ -458,7 +465,9 @@ def setup_cron(url: str) -> None:
         if r.status_code != 200:
             fail(f"cron-job.org failed for '{title}': {r.status_code} {r.text[:300]}")
             sys.exit(1)
-        ok(f"{title}: {hour:02d}:{minutes[0]:02d} India time")
+        when = (f"every 10 min, {hours[0]:02d}:00–{hours[-1]:02d}:59" if len(hours) > 1
+                else f"{hours[0]:02d}:{minutes[0]:02d}")
+        ok(f"{title}: {when} India time")
         time.sleep(1)
 
 

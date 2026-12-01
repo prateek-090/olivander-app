@@ -9,6 +9,7 @@ from google.genai import types
 import classroom_service
 import database
 import help_bot
+import config
 import llm
 import notion_service
 import textfmt
@@ -164,5 +165,5 @@ def answer(user_text: str, replied_item: dict | None = None) -> str:
     cfg = types.GenerateContentConfig(
         system_instruction=SYSTEM + _today_line(), tools=TOOLS, temperature=0.2,
         automatic_function_calling=types.AutomaticFunctionCallingConfig(maximum_remote_calls=8))
-    text, _, _ = llm.gemini_generate(prompt, cfg)
+    text, _, _ = llm.gemini_generate(prompt, cfg, config.GEMINI_CHAT_MODELS)
     return text or "I couldn't find anything for that."

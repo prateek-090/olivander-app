@@ -41,6 +41,12 @@ def _check(secret: str, expected: str) -> None:
         raise HTTPException(status_code=401, detail="unauthorized")
 
 
+@app.api_route("/ping", methods=["GET", "HEAD"])
+def ping():
+    """Keep-awake target: answers without touching the database, so Neon can keep sleeping."""
+    return {"ok": True}
+
+
 @app.api_route("/health", methods=["GET", "HEAD"])
 def health():
     return {"ok": True, "last_poll": database.get_state("last_poll")}

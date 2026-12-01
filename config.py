@@ -28,6 +28,19 @@ GEMINI_API_KEY = _get("GEMINI_API_KEY")
 GEMINI_MODEL = _get("GEMINI_MODEL", "gemini-3.8-flash")
 GEMINI_FALLBACK_MODELS = [m.strip() for m in _get("GEMINI_FALLBACK_MODEL", "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",") if m.strip()]
 
+
+def _models(value: str) -> list[str]:
+    return list(dict.fromkeys(m.strip() for m in value.split(",") if m.strip()))
+
+
+# Solving assignments: best quality first (Hydrogen), then the usual chain.
+GEMINI_SOLVE_MODELS = _models(_get("GEMINI_SOLVE_MODELS") or ",".join(["gemini-4-hydrogen", GEMINI_MODEL,
+                                                                        *GEMINI_FALLBACK_MODELS]))
+# Chat and /help: fastest models first, so replies come back in about a second.
+GEMINI_CHAT_MODELS = _models(_get("GEMINI_CHAT_MODELS") or
+                             "gemini-3.5-flash-lite,gemini-3.1-flash-lite," + ",".join([GEMINI_MODEL,
+                                                                                        *GEMINI_FALLBACK_MODELS]))
+
 MAX_REVIEW_ROUNDS = int(_get("MAX_REVIEW_ROUNDS", "4") or 4)
 
 DATABASE_URL = _get("DATABASE_URL")

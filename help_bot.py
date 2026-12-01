@@ -5,6 +5,7 @@ import logging
 
 from google.genai import types
 
+import config
 import llm
 
 log = logging.getLogger("help")
@@ -81,7 +82,7 @@ def answer(question: str) -> str:
     """Gemini answer from the manual; falls back to the static menu if Gemini is unavailable."""
     try:
         cfg = types.GenerateContentConfig(system_instruction=SYSTEM, temperature=0.2, max_output_tokens=600)
-        text, _, _ = llm.gemini_generate(question, cfg)
+        text, _, _ = llm.gemini_generate(question, cfg, config.GEMINI_CHAT_MODELS)
         return text.strip() or HELP
     except Exception as e:  # noqa: BLE001
         log.warning("Help answer failed, sending menu: %s", e)

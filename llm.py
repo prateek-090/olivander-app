@@ -1,8 +1,9 @@
 """Gemini wrapper: google-genai SDK on /v1beta, key sent via x-goog-api-key, model fallback + defensive parsing.
 
-Retry policy (per model, walking GEMINI_MODEL -> GEMINI_FALLBACK_MODELS):
-  * 429 (rate limit / quota)          -> no local retry, move to next model immediately
-  * 503 / 500 / 504 (overloaded)      -> 1 retry after 2-4 s (jittered), then next model
+Retry policy (per model, walking the given chain, e.g. config.GEMINI_SOLVE_MODELS / GEMINI_CHAT_MODELS):
+  * 429 (rate limit / quota)          -> next model now; skip this model until Google's "retry in" time passes
+  * 503 / 500 / 504 (overloaded)      -> next model now; skip this model for a few minutes
+  * models in a cool-down are skipped, so a busy/exhausted model costs nothing on later requests
   * 404 (model not available to key)  -> next model immediately
   * empty / blocked response          -> next model
   * anything else (400, 401, 403...)  -> raise (config problem; fallback won't help)
@@ -102,9 +103,35 @@ def parse_json_loose(text: str) -> dict:
 
 
 # ------------------------------------------------------------------ generate with fallback
-def gemini_generate(contents, cfg: types.GenerateContentConfig | None = None) -> tuple[str, str, object]:
+_cooldown: dict[str, float] = {}  # model -> monotonic time when it may be tried again
+OVERLOAD_COOLDOWN = 180.0
+
+
+def _retry_after(e: Exception) -> float:
+    """Seconds Google asks us to wait (from 'retry in 13h36m4s' or retryDelay '42s'); default 60."""
+    text = str(e)
+    m = re.search(r"retry in ((?:\d+h)?(?:\d+m)?(?:[\d.]+s)?)", text, re.I)
+    if m and m.group(1):
+        h = re.search(r"(\d+)h", m.group(1)); mi = re.search(r"(\d+)m", m.group(1)); se = re.search(r"([\d.]+)s", m.group(1))
+        return (int(h.group(1)) * 3600 if h else 0) + (int(mi.group(1)) * 60 if mi else 0) + \
+            (float(se.group(1)) if se else 0)
+    m = re.search(r"retryDelay'?\"?:\s*'?\"?([\d.]+)s", text)
+    return float(m.group(1)) if m else 60.0
+
+
+def _cool(model: str, seconds: float, why: str) -> None:
+    _cooldown[model] = time.monotonic() + seconds
+    log.warning("Gemini %s -> %s, skipping it for %s", model, why, f"{seconds / 60:.0f} min" if seconds >= 60 else f"{seconds:.0f}s")
+
+
+def gemini_generate(contents, cfg: types.GenerateContentConfig | None = None,
+                    models: list[str] | None = None) -> tuple[str, str, object]:
     """Returns (text, model_used, raw_response). Raises RuntimeError if every model fails."""
-    models = list(dict.fromkeys([config.GEMINI_MODEL, *config.GEMINI_FALLBACK_MODELS]))
+    chain = list(dict.fromkeys(models or [config.GEMINI_MODEL, *config.GEMINI_FALLBACK_MODELS]))
+    now = time.monotonic()
+    ready = [m for m in chain if _cooldown.get(m, 0) <= now]
+    # If every model is cooling down, try the one that recovers soonest rather than failing outright.
+    models = ready or sorted(chain, key=lambda m: _cooldown.get(m, 0))[:1]
     failures: list[str] = []
     for model in models:
         for attempt in (1, 2):
@@ -117,16 +144,14 @@ def gemini_generate(contents, cfg: types.GenerateContentConfig | None = None) ->
             except genai_errors.APIError as e:
                 code = _status(e)
                 failures.append(f"{model}: {code}")
-                if code == 429 or code == 404:
-                    log.warning("Gemini %s -> %s, switching model", model, code)
+                if code == 429:
+                    _cool(model, min(_retry_after(e), 24 * 3600), "429 quota")
                     break
-                if code in (500, 503, 504) and attempt == 1:
-                    delay = random.uniform(2, 4)
-                    log.warning("Gemini %s -> %s, retrying once in %.1fs", model, code, delay)
-                    time.sleep(delay)
-                    continue
+                if code == 404:
+                    _cool(model, 24 * 3600, "404 not available")
+                    break
                 if code in (500, 503, 504):
-                    log.warning("Gemini %s -> %s again, switching model", model, code)
+                    _cool(model, OVERLOAD_COOLDOWN, f"{code} overloaded")
                     break
                 log.error("Gemini %s non-retryable error %s:\n%s", model, code, traceback.format_exc())
                 raise

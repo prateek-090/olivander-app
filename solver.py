@@ -95,7 +95,7 @@ def _review(task: str, files: list[dict], answer: str) -> tuple[Review, str]:
     cfg = types.GenerateContentConfig(system_instruction=REVIEW_INSTRUCTIONS,
                                       response_mime_type="application/json",
                                       response_schema=Review, temperature=0.1)
-    text, model, resp = llm.gemini_generate(contents, cfg)
+    text, model, resp = llm.gemini_generate(contents, cfg, config.GEMINI_SOLVE_MODELS)
     try:
         parsed = getattr(resp, "parsed", None)
         review = parsed if isinstance(parsed, Review) else Review.model_validate(llm.parse_json_loose(text))
@@ -111,7 +111,7 @@ def _gemini_solve(task: str, files: list[dict], history: list | None = None) -> 
     """Solve (or revise, when history is given) with Gemini. Returns (markdown, model_used)."""
     cfg = types.GenerateContentConfig(system_instruction=SOLVER_INSTRUCTIONS, temperature=0.2)
     contents = history or [types.Content(role="user", parts=[*llm.gemini_parts(files), types.Part.from_text(text=task)])]
-    text, model, _ = llm.gemini_generate(contents, cfg)
+    text, model, _ = llm.gemini_generate(contents, cfg, config.GEMINI_SOLVE_MODELS)
     return text, model
 
 
