@@ -103,14 +103,16 @@ flowchart LR
 
 | Service | Free allowance | What Olivander uses |
 |---|---|---|
-| **Render** (the server) | 750 hours/month | About 1 hour a day. The server sleeps between checks and wakes when needed. |
+| **Render** (the server) | 750 hours/month | About 530 hours. It's kept awake 7 AM to midnight so replies are instant, and sleeps overnight. |
 | **Neon** (the database) | 100 compute-hours/month | A couple of hours a month. The database sleeps between checks. |
 | **Gemini** | Free-tier rate limits | Only used when a new assignment arrives or you chat. No assignments (e.g. exam season) means zero use. |
 | **Google, Telegram, cron-job.org** | Free | Far below any limit. |
 
 **Why only twice a day?** Checking every 10 minutes keeps the database awake about half the time. That's roughly 100 compute-hours a month, right at Neon's free limit, and if it goes over, the bot stops until the next month. Two checks a day, outside class hours, avoids that completely.
 
-> 💤 Because the server sleeps, the **first** message after a quiet period takes about a minute to answer. After that it's instant.
+> ⚡ From 7 AM to midnight the server is kept awake with a ping that never touches the database, so replies are instant. Overnight it sleeps, so the **first** message after midnight takes about 30 seconds. Change the hours with `KEEP_AWAKE_HOURS` in `setup_deploy.py`.
+>
+> 🧠 Chat uses the fastest Gemini models. Solving assignments tries **Gemini 4 Hydrogen** first, for the best answers. Models that are rate-limited or overloaded are skipped automatically until they recover, so a busy model never slows a reply.
 
 <details>
 <summary><b>Change the check times</b></summary>
