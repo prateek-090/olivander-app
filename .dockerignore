@@ -1,0 +1,7 @@
+.env
+credentials.json
+token.json
+local.db
+.venv
+__pycache__
+.git
