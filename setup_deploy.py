@@ -192,7 +192,7 @@ def ensure_oauth_published() -> None:
 
 # ------------------------------------------------------------------ 3. github
 def push_to_github() -> str:
-    step(3, "Push code to a private GitHub repo")
+    step(3, "Push code to GitHub (public repo, secrets stay local)")
     if run(["gh", "auth", "status"], check=False).returncode != 0:
         print("  Logging in to GitHub (follow the prompts)…")
         run(["gh", "auth", "login", "-w"], capture=False)
@@ -269,7 +269,7 @@ def deploy_render(repo_url: str) -> str:
     else:
         body = {
             "type": "web_service", "name": SERVICE_NAME, "ownerId": owner["id"],
-            "repo": repo_url, "branch": "main", "autoDeployTrigger": "commit",
+            "repo": repo_url, "branch": "main", "autoDeployTrigger": "off",  # public repo, no GitHub link; re-run ./deploy.sh to redeploy
             "envVars": render_env_vars(),
             "serviceDetails": {
                 "runtime": "python", "plan": "free", "region": "singapore",
@@ -284,11 +284,9 @@ def deploy_render(repo_url: str) -> str:
                 break
             msg = r.text[:400]
             if any(w in msg.lower() for w in ("repo", "github", "access", "not found")) and attempt < 2:
-                warn(f"Render can't see the GitHub repo yet ({r.status_code}: {msg})")
-                print("  Give Render access: in the page that opens, install/configure the Render GitHub app")
-                print(f"  and allow it to access the '{REPO_NAME}' repo (or all repos).")
-                webbrowser.open("https://dashboard.render.com/select-repo?type=web")
-                pause("Press Enter once Render is connected to GitHub…")
+                warn(f"Render can't fetch the repo ({r.status_code}: {msg})")
+                print(f"  Make sure {repo_url} is public:  gh repo edit {REPO_NAME} --visibility public --accept-visibility-change-consequences")
+                pause("Press Enter to retry…")
                 continue
             fail(f"Render create failed: {r.status_code} {msg}")
             sys.exit(1)
