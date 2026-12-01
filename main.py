@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 import classroom_service
 import config
 import database
+import help_bot
 import notion_service
 import pipeline
 import search_agent
@@ -23,16 +24,6 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 app = FastAPI(title="Olivander — KIIT Classroom Assistant")
 
-HELP = (
-    "*Olivander* 🪄 — your KIIT Classroom assistant\n\n"
-    "• New Classroom posts are solved (Gemini solves ✍️ then re-checks its own work 🔍) and sent here as PDFs.\n"
-    "• Swipe-reply to any PDF: _\"gimme the details\"_, _\"mark this done\"_.\n"
-    "• Or just ask: _\"what's due this week?\"_, _\"mark DSA lab 5 submitted\"_.\n"
-    "• Send me any PDF or photo of questions and I'll solve it.\n\n"
-    "/pending — not yet submitted\n/details <name>\n/done <name>\n/poll — check Classroom now\n"
-    "/turnin <name> — send as a file caption (or reply to a file) to upload it to Drive "
-    "and get a one-tap link to that assignment"
-)
 
 
 @app.on_event("startup")
@@ -128,8 +119,12 @@ def _handle_message(msg: dict) -> None:
             return
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@")[0].lower()
-        if cmd in ("/start", "/help"):
-            telegram_client.send_text(HELP, reply_to=mid)
+        if cmd == "/start" or (cmd == "/help" and not arg.strip()):
+            telegram_client.send_text(help_bot.HELP, reply_to=mid)
+            return
+        if cmd == "/help":
+            telegram_client.send_chat_action("typing")
+            telegram_client.send_text(help_bot.answer(arg), reply_to=mid)
             return
         if cmd == "/poll":
             telegram_client.send_text("🔄 Checking Google Classroom…", reply_to=mid)
@@ -144,6 +139,12 @@ def _handle_message(msg: dict) -> None:
             lines = [f"• *{p['title']}* — {p.get('course') or ''} (due {(p.get('due') or '—')[:10]}, {p.get('status')})"
                      for p in pages[:30]]
             telegram_client.send_text("*Pending:*\n" + "\n".join(lines), reply_to=mid)
+            return
+        known = {"/" + c for c, _ in help_bot.COMMANDS} | {"/start"}
+        if cmd.startswith("/") and cmd not in known:
+            telegram_client.send_chat_action("typing")
+            telegram_client.send_text(help_bot.answer(
+                f"I typed the command {text!r}, which the bot doesn't have. What should I use instead?"), reply_to=mid)
             return
         if cmd == "/done":
             text = f"Mark '{arg}' as Submitted on Notion." if arg else "Mark this assignment as Submitted."

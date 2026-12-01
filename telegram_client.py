@@ -124,10 +124,7 @@ def set_webhook(url: str) -> dict:
 
 
 def set_commands() -> None:
+    import help_bot
+
     _call("setMyCommands", json={"commands": [
-        {"command": "pending", "description": "Assignments not yet submitted"},
-        {"command": "details", "description": "Full details of an assignment: /details <name>"},
-        {"command": "done", "description": "Mark assignment submitted: /done <name>"},
-        {"command": "poll", "description": "Check Google Classroom now"},
-        {"command": "turnin", "description": "Upload a file for an assignment: /turnin <name>"},
-    ]})
+        {"command": c, "description": d} for c, d in help_bot.COMMANDS]})

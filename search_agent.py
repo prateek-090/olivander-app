@@ -8,6 +8,7 @@ from google.genai import types
 
 import classroom_service
 import database
+import help_bot
 import llm
 import notion_service
 
@@ -24,7 +25,12 @@ Guidelines:
   attachment/Drive links and the Notion page URL.
 - "mark X done/submitted/in progress": find the right Notion page, then call update_notion_status.
   If several pages match ambiguously, list them and ask which one.
-- Reply concisely in Telegram Markdown (*bold*, `code`, plain links). Keep replies under ~3500 chars."""
+- Questions about how to use the bot ("how do I turn in?", "what does /done do?"): answer from the
+  BOT MANUAL below with short steps and the exact command, without calling tools.
+- Reply concisely in Telegram Markdown (*bold*, `code`, plain links). Keep replies under ~3500 chars.
+
+BOT MANUAL
+""" + help_bot.MANUAL
 
 
 def search_indexed_items(query: str) -> str:

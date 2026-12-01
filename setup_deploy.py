@@ -360,13 +360,11 @@ def set_webhook(url: str) -> None:
     if not r.get("ok"):
         fail(f"setWebhook failed: {r}")
         sys.exit(1)
+    sys.path.insert(0, str(ROOT))
+    import help_bot  # noqa: E402
+
     httpx.post(f"{api}/setMyCommands", json={"commands": [
-        {"command": "pending", "description": "Assignments not yet submitted"},
-        {"command": "details", "description": "Full details: /details <name>"},
-        {"command": "done", "description": "Mark submitted: /done <name>"},
-        {"command": "poll", "description": "Check Google Classroom now"},
-        {"command": "turnin", "description": "Upload a file for an assignment: /turnin <name>"},
-    ]}, timeout=30)
+        {"command": c, "description": d} for c, d in help_bot.COMMANDS]}, timeout=30)
     ok(f"webhook → {url}/webhook/telegram")
 
 
