@@ -31,7 +31,8 @@ from dotenv import dotenv_values
 ROOT = Path(__file__).resolve().parent
 ENV = ROOT / ".env"
 SERVICE_NAME = "olivander"
-REPO_NAME = "olivander"
+REPO_NAME = "olivander-app"
+IMAGE = f"ghcr.io/prateek-090/{REPO_NAME}:latest"  # built by .github/workflows/image.yml
 LOCAL_ONLY_KEYS = {"RENDER_API_KEY", "CRONJOB_API_KEY"}  # never uploaded to Render
 RENDER = "https://api.render.com/v1"
 CRONJOB = "https://api.cron-job.org"
@@ -210,16 +211,38 @@ def push_to_github() -> str:
     run(["git", "branch", "-M", "main"])
     view = run(["gh", "repo", "view", REPO_NAME, "--json", "url", "-q", ".url"], check=False)
     if view.returncode != 0:
-        run(["gh", "repo", "create", REPO_NAME, "--private", "--source=.", "--remote=origin", "--push"])
+        run(["gh", "repo", "create", REPO_NAME, "--public", "--source=.", "--remote=origin", "--push"])
         url = run(["gh", "repo", "view", REPO_NAME, "--json", "url", "-q", ".url"]).stdout.strip()
-        ok(f"created private repo {url}")
+        ok(f"created public repo {url}")
     else:
         url = view.stdout.strip()
         if "origin" not in run(["git", "remote"]).stdout.split():
             run(["git", "remote", "add", "origin", url + ".git"])
+        else:
+            run(["git", "remote", "set-url", "origin", url + ".git"])
         run(["git", "push", "-q", "-u", "origin", "main"])
         ok(f"pushed to {url}")
+    wait_for_image(url)
     return url
+
+
+def wait_for_image(url: str) -> None:
+    """Wait for the GitHub Actions run that builds the Docker image for this commit."""
+    sha = run(["git", "rev-parse", "HEAD"]).stdout.strip()
+    repo = url.replace("https://github.com/", "")
+    print("  Building the app image on GitHub (about 1-2 min)…")
+    for _ in range(60):
+        out = run(["gh", "run", "list", "-R", repo, "-w", "Build image", "-c", sha,
+                   "--json", "status,conclusion", "-q", ".[0].status+\" \"+.[0].conclusion"], check=False).stdout.strip()
+        if out.startswith("completed"):
+            if out.endswith("success"):
+                ok("image built")
+                return
+            fail(f"image build failed: see {url}/actions")
+            sys.exit(1)
+        time.sleep(10)
+    fail(f"image build timed out: see {url}/actions")
+    sys.exit(1)
 
 
 # ------------------------------------------------------------------ 4. render
@@ -260,7 +283,7 @@ def deploy_render(repo_url: str) -> str:
         ok(f"service exists ({svc['serviceDetails'].get('url')}) — updating env vars + redeploying")
         r = _render("PUT", f"/services/{svc['id']}/env-vars", key, json=render_env_vars())
         r.raise_for_status()
-        r = _render("POST", f"/services/{svc['id']}/deploys", key, json={"clearCache": "do_not_clear"})
+        r = _render("POST", f"/services/{svc['id']}/deploys", key, json={"imageUrl": IMAGE})
         if r.status_code not in (201, 202):
             fail(f"deploy trigger failed: {r.status_code} {r.text[:300]}")
             sys.exit(1)
@@ -269,13 +292,12 @@ def deploy_render(repo_url: str) -> str:
     else:
         body = {
             "type": "web_service", "name": SERVICE_NAME, "ownerId": owner["id"],
-            "repo": repo_url, "branch": "main", "autoDeployTrigger": "off",  # public repo, no GitHub link; re-run ./deploy.sh to redeploy
+            # Render runs the public Docker image GitHub builds, so it never needs GitHub access.
+            "image": {"ownerId": owner["id"], "imagePath": IMAGE},
             "envVars": render_env_vars(),
             "serviceDetails": {
-                "runtime": "python", "plan": "free", "region": "singapore",
+                "runtime": "image", "plan": "free", "region": "singapore",
                 "healthCheckPath": "/health", "numInstances": 1,
-                "envSpecificDetails": {"buildCommand": "pip install -r requirements.txt",
-                                       "startCommand": "uvicorn main:app --host 0.0.0.0 --port $PORT"},
             },
         }
         for attempt in range(3):
