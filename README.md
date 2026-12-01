@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🪄 Olivander
+<img src="assets/olivander.png" alt="Olivander logo" width="140" />
+
+# Olivander
 
 **Your Google Classroom, on autopilot, in Telegram.**
 
@@ -454,12 +456,14 @@ solver.py             Gemini solve ⇄ strict-examiner review loop
 llm.py                Gemini client, model fallback, defensive response parsing
 search_agent.py       Chat assistant (Gemini function-calling over DB, Notion, Classroom)
 help_bot.py           Command menu, /help text, Gemini help desk
+textfmt.py            Short course names and friendly dates for messages
 notion_service.py     Notion database schema, pages and statuses
 pdf_builder.py        Markdown → PDF
 telegram_client.py    Telegram Bot API wrapper (messages, files, buttons)
 database.py           Postgres (or local SQLite) storage
 auth_once.py          One-time Google login → token
 setup_deploy.py       Deploy wizard (run via deploy.sh on Mac, deploy.bat on Windows)
+assets/               Logo / bot profile photo (regenerate with assets/make_avatar.py)
 ```
 
 ## 🔒 Security

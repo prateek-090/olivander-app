@@ -16,6 +16,7 @@ import notion_service
 import pipeline
 import search_agent
 import telegram_client
+import textfmt
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("main")
@@ -120,31 +121,25 @@ def _handle_message(msg: dict) -> None:
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@")[0].lower()
         if cmd == "/start" or (cmd == "/help" and not arg.strip()):
-            telegram_client.send_text(help_bot.HELP, reply_to=mid)
+            telegram_client.send_text(help_bot.HELP)
             return
         if cmd == "/help":
             telegram_client.send_chat_action("typing")
-            telegram_client.send_text(help_bot.answer(arg), reply_to=mid)
+            telegram_client.send_text(help_bot.answer(arg))
             return
         if cmd == "/poll":
-            telegram_client.send_text("🔄 Checking Google Classroom…", reply_to=mid)
-            stats = pipeline.poll()
-            telegram_client.send_text(f"Done: {stats}")
+            telegram_client.send_chat_action("typing")
+            telegram_client.send_text(_poll_summary(pipeline.poll()))
             return
         if cmd == "/pending":
-            pages = [p for p in notion_service.search_notion_pages("", limit=50) if p.get("status") != "Submitted"]
-            if not pages:
-                telegram_client.send_text("🎉 Nothing pending on your Notion board.", reply_to=mid)
-                return
-            lines = [f"• *{p['title']}* — {p.get('course') or ''} (due {(p.get('due') or '—')[:10]}, {p.get('status')})"
-                     for p in pages[:30]]
-            telegram_client.send_text("*Pending:*\n" + "\n".join(lines), reply_to=mid)
+            telegram_client.send_chat_action("typing")
+            telegram_client.send_text(_pending_text())
             return
         known = {"/" + c for c, _ in help_bot.COMMANDS} | {"/start"}
         if cmd.startswith("/") and cmd not in known:
             telegram_client.send_chat_action("typing")
             telegram_client.send_text(help_bot.answer(
-                f"I typed the command {text!r}, which the bot doesn't have. What should I use instead?"), reply_to=mid)
+                f"I typed the command {text!r}, which the bot doesn't have. What should I use instead?"))
             return
         if cmd == "/done":
             text = f"Mark '{arg}' as Submitted on Notion." if arg else "Mark this assignment as Submitted."
@@ -156,11 +151,11 @@ def _handle_message(msg: dict) -> None:
             replied = database.item_for_message(msg["reply_to_message"]["message_id"])
         telegram_client.send_chat_action("typing")
         reply = search_agent.answer(text, replied)
-        telegram_client.send_text(reply, reply_to=mid)
+        telegram_client.send_text(reply, reply_to=mid if replied else None)
     except Exception as e:  # noqa: BLE001
         log.exception("Message handling failed: %s", e)
         try:
-            telegram_client.send_text(f"⚠️ Something went wrong: {str(e)[:300]}", reply_to=mid)
+            telegram_client.send_text(f"⚠️ Something went wrong: `{str(e)[:200]}`")
         except Exception:  # noqa: BLE001
             pass
 
@@ -179,8 +174,8 @@ def _file_of(msg: dict | None) -> dict | None:
 
 
 def _item_line(item: dict) -> str:
-    due = (item.get("due_date") or "")[:10]
-    return f"*{item.get('title')}* · {item.get('course_name') or ''}" + (f" · due {due}" if due else "")
+    due = textfmt.nice_date(item.get("due_date"))
+    return f"*{item.get('title')}* · {textfmt.short_course(item.get('course_name'))}" + (f" · due {due}" if due else "")
 
 
 def _turnin(msg: dict, query: str) -> None:
@@ -270,3 +265,46 @@ def _handle_callback(cb: dict) -> None:
     except Exception as e:  # noqa: BLE001
         log.exception("Callback failed: %s", e)
         telegram_client.answer_callback(cb["id"], f"⚠️ {str(e)[:150]}")
+
+
+# ------------------------------------------------------------------ short summaries
+def _poll_summary(stats: dict) -> str:
+    if stats.get("status") == "already running":
+        return "⏳ Already checking Classroom — results will arrive here."
+    new, errors = stats.get("new", 0), stats.get("errors", 0)
+    if new:
+        text = f"✅ {new} new post{'s' if new != 1 else ''} — sent above."
+    elif stats.get("seeded"):
+        text = f"✅ Indexed {stats['seeded']} existing posts."
+    else:
+        text = "✅ Checked Classroom — nothing new."
+    return text + (f"\n⚠️ {errors} couldn't be processed; I'll retry next check." if errors else "")
+
+
+def _pending_text() -> str:
+    pages = [p for p in notion_service.search_notion_pages("", limit=50) if p.get("status") != "Submitted"]
+    if not pages:
+        return "🎉 Nothing pending — you're all caught up."
+    now = textfmt.now_ist()
+    upcoming, overdue = [], []
+    for p in pages:
+        due = textfmt.parse_due(p.get("due"))
+        (overdue if due and due < now else upcoming).append((due, p))
+
+    def block(title: str, rows: list) -> list[str]:
+        rows.sort(key=lambda r: (r[0] is None, r[0] or now))
+        out, groups = [title], {}
+        for due, p in rows:
+            groups.setdefault(textfmt.short_course(p.get("course")) or "Other", []).append((due, p))
+        for course, items in groups.items():
+            out.append(f"\n*{course}*")
+            for due, p in items[:8]:
+                when = textfmt.nice_date(p.get("due")) or "no due date"
+                link = f" · [open]({p['url']})" if p.get("url") else ""
+                out.append(f"- {p.get('title')} — {when}{link}")
+        return out
+
+    lines = block("📚 *Pending*", upcoming) if upcoming else ["📚 *Pending* — nothing upcoming"]
+    if overdue:
+        lines += [""] + block("⏰ *Overdue*", overdue)
+    return "\n".join(lines)

@@ -1,7 +1,9 @@
 """Telegram Bot API wrapper."""
 from __future__ import annotations
 
+import html
 import logging
+import re
 from pathlib import Path
 
 import httpx
@@ -36,6 +38,54 @@ def _chunks(text: str, size: int = MAX_TEXT) -> list[str]:
     return out or [""]
 
 
+# ------------------------------------------------------------------ formatting
+_TOKEN = "\x00{}\x00"
+
+
+def to_html(text: str) -> str:
+    """Convert the Markdown that Gemini and this app write into Telegram HTML.
+
+    Telegram's own Markdown mode breaks on unmatched brackets/underscores (course names like
+    B22_LAFA_Autumn_2026, URLs with parentheses), so everything is sent as HTML instead.
+    """
+    keep: list[str] = []
+
+    def stash(fragment: str) -> str:
+        keep.append(fragment)
+        return _TOKEN.format(len(keep) - 1)
+
+    # Code first, so nothing inside it gets formatted.
+    text = re.sub(r"```(?:\w+)?\n?(.*?)```", lambda m: stash(f"<pre>{html.escape(m.group(1).strip())}</pre>"),
+                  text, flags=re.S)
+    text = re.sub(r"`([^`\n]+)`", lambda m: stash(f"<code>{html.escape(m.group(1))}</code>"), text)
+    # Links: [label](url), allowing one level of parentheses inside the URL.
+    text = re.sub(r"\[([^\]\n]+)\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)",
+                  lambda m: stash(f'<a href="{html.escape(m.group(2), quote=True)}">{html.escape(m.group(1))}</a>'),
+                  text)
+    text = re.sub(r"https?://\S+", lambda m: stash(html.escape(m.group(0))), text)  # leave bare URLs untouched
+
+    lines = []
+    for line in text.splitlines():
+        line = line.strip()
+        line = re.sub(r"^#{1,6}\s+(.+)$", r"**\1**", line)
+        line = re.sub(r"^[-*+]\s+", "• ", line)
+        lines.append(line)
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+    text = html.escape(text, quote=False)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+    text = re.sub(r"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])", r"<b>\1</b>", text)
+    text = re.sub(r"__(.+?)__", r"<u>\1</u>", text)
+    text = re.sub(r"(?<![\w_])_(?![\s_])(.+?)(?<![\s_])_(?![\w_])", r"<i>\1</i>", text)
+    text = re.sub(r"~~(.+?)~~", r"<s>\1</s>", text)
+    return re.sub(r"\x00(\d+)\x00", lambda m: keep[int(m.group(1))], text)
+
+
+def _plain(html_text: str) -> str:
+    """Last-resort plain text if Telegram still rejects the HTML."""
+    return html.unescape(re.sub(r"<[^>]+>", "", html_text))
+
+
 def keyboard(rows: list[list[tuple[str, str]]]) -> dict:
     """Inline keyboard from rows of (label, target). Targets starting with http are links, else callback data."""
     return {"inline_keyboard": [[
@@ -45,12 +95,12 @@ def keyboard(rows: list[list[tuple[str, str]]]) -> dict:
 
 def send_text(text: str, reply_to: int | None = None, chat_id: str | None = None,
               buttons: list[list[tuple[str, str]]] | None = None) -> list[int]:
-    """Send (chunked) Markdown text, falling back to plain text if Telegram rejects the markup."""
+    """Send (chunked) Markdown text as Telegram HTML, falling back to plain text if it's rejected."""
     ids = []
-    chunks = _chunks(text)
+    chunks = _chunks(text, MAX_TEXT - 300)  # leave room for the HTML tags added by to_html
     for i, chunk in enumerate(chunks):
-        payload = {"chat_id": chat_id or config.TELEGRAM_CHAT_ID, "text": chunk,
-                   "parse_mode": "Markdown", "link_preview_options": {"is_disabled": True}}
+        payload = {"chat_id": chat_id or config.TELEGRAM_CHAT_ID, "text": to_html(chunk),
+                   "parse_mode": "HTML", "link_preview_options": {"is_disabled": True}}
         if reply_to and i == 0:
             payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
         if buttons and i == len(chunks) - 1:
@@ -61,14 +111,15 @@ def send_text(text: str, reply_to: int | None = None, chat_id: str | None = None
             if "parse" not in str(e).lower() and "entit" not in str(e).lower():
                 raise
             payload.pop("parse_mode")
+            payload["text"] = _plain(payload["text"])
             res = _call("sendMessage", json=payload)
         ids.append(res["message_id"])
     return ids
 
 
 def edit_text(message_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
-    payload = {"chat_id": config.TELEGRAM_CHAT_ID, "message_id": message_id, "text": text,
-               "parse_mode": "Markdown", "link_preview_options": {"is_disabled": True}}
+    payload = {"chat_id": config.TELEGRAM_CHAT_ID, "message_id": message_id, "text": to_html(text),
+               "parse_mode": "HTML", "link_preview_options": {"is_disabled": True}}
     if buttons:
         payload["reply_markup"] = keyboard(buttons)
     try:
@@ -77,6 +128,7 @@ def edit_text(message_id: int, text: str, buttons: list[list[tuple[str, str]]] |
         if "not modified" in str(e).lower():
             return
         payload.pop("parse_mode")
+        payload["text"] = _plain(payload["text"])
         _call("editMessageText", json=payload)
 
 

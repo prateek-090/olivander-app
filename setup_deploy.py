@@ -36,7 +36,7 @@ REPO_NAME = "olivander-app"
 # apart: the first wakes the sleeping free server, the second does the check. For every 10 minutes
 # during term, use e.g. [(h, [0, 10, 20, 30, 40, 50]) for h in range(24)].
 POLL_SCHEDULE = [("morning", 6, [0, 5]), ("evening", 18, [30, 35])]
-LOCAL_ONLY_KEYS = {"RENDER_API_KEY", "CRONJOB_API_KEY"}  # never uploaded to Render
+LOCAL_ONLY_KEYS = {"RENDER_API_KEY", "CRONJOB_API_KEY", "BOT_PHOTO_HASH"}  # never uploaded to Render
 RENDER = "https://api.render.com/v1"
 CRONJOB = "https://api.cron-job.org"
 
@@ -389,6 +389,38 @@ def set_webhook(url: str) -> None:
     httpx.post(f"{api}/setMyCommands", json={"commands": [
         {"command": c, "description": d} for c, d in help_bot.COMMANDS]}, timeout=30)
     ok(f"webhook → {url}/webhook/telegram")
+    set_bot_profile(api)
+
+
+BOT_SHORT_DESCRIPTION = "Your Google Classroom on autopilot 🪄"
+BOT_DESCRIPTION = ("🪄 I check your Google Classroom twice a day, solve new assignments with Gemini "
+                   "and send them here as clean PDFs.\n\nPress Start, then send /help.")
+
+
+def set_bot_profile(api: str) -> None:
+    """Profile photo + descriptions. The photo is only re-uploaded when assets/olivander.jpg changes."""
+    import hashlib
+
+    for method, field, value in (("setMyShortDescription", "short_description", BOT_SHORT_DESCRIPTION),
+                                 ("setMyDescription", "description", BOT_DESCRIPTION)):
+        httpx.post(f"{api}/{method}", json={field: value}, timeout=30)
+    photo = ROOT / "assets" / "olivander.jpg"
+    if not photo.exists():
+        return
+    digest = hashlib.sha256(photo.read_bytes()).hexdigest()[:16]
+    if env().get("BOT_PHOTO_HASH") == digest:
+        ok("bot profile photo already up to date")
+        return
+    with open(photo, "rb") as fh:
+        r = httpx.post(f"{api}/setMyProfilePhoto",
+                       data={"photo": json.dumps({"type": "static", "photo": "attach://avatar"})},
+                       files={"avatar": ("olivander.jpg", fh, "image/jpeg")}, timeout=60).json()
+    if r.get("ok"):
+        set_env("BOT_PHOTO_HASH", digest)
+        ok("bot profile photo set")
+    else:
+        warn(f"couldn't set the photo automatically ({r.get('description')}). "
+             "In Telegram: @BotFather → /setuserpic → pick your bot → send assets/olivander.jpg")
 
 
 # ------------------------------------------------------------------ 6. cron-job.org

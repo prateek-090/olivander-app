@@ -258,6 +258,15 @@ def recent_items(limit: int = 10, only_open: bool = False) -> list[dict]:
         return [_clean(r) for r in _rows(cur)]
 
 
+def coursework_items() -> list[dict]:
+    """All indexed assignments (light columns only)."""
+    with _conn() as con:
+        cur = con.execute(_q(
+            "SELECT item_id, course_name, title, due_date, alternate_link, notion_page_id "
+            "FROM classroom_items WHERE item_type = 'courseWork'"))
+        return [_clean(r) for r in _rows(cur)]
+
+
 def pending_items() -> list[dict]:
     with _conn() as con:
         cur = con.execute(_q(

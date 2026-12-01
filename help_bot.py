@@ -20,22 +20,15 @@ COMMANDS = [
 ]
 
 HELP = (
-    "*Olivander* 🪄 — your KIIT Classroom assistant\n\n"
-    "*Automatic*\n"
-    "Twice a day (6:00 AM and 6:30 PM) I check Classroom. New assignments are solved by Gemini, "
-    "double-checked, saved to Notion and sent here as PDFs. Use /poll to check right now.\n\n"
-    "*Commands*\n"
-    "/pending — what you haven't submitted yet\n"
-    "/details `<name>` — full details, links and due date\n"
-    "/turnin `<name>` — send as a *file caption* (or reply to a file): uploads it to Drive and "
-    "gives you a one-tap link to that Classroom assignment\n"
-    "/done `<name>` — mark it Submitted on Notion\n"
-    "/poll — check Classroom right now\n"
-    "/help `<question>` — ask me how to do something\n\n"
-    "*Without commands*\n"
-    "• Send a PDF or photo of questions → I solve it.\n"
-    "• Swipe-reply to any of my PDFs: _\"details\"_, _\"mark this done\"_, `/turnin`.\n"
-    "• Just ask: _\"what's due this week?\"_, _\"how do I turn in?\"_"
+    "🪄 *Olivander*\n"
+    "I check Classroom at 6 AM & 6:30 PM, solve new work and send it here.\n\n"
+    "/pending — what's left to submit\n"
+    "/details `name` — everything about one\n"
+    "/turnin `name` — as a file caption → Drive + Classroom link\n"
+    "/done `name` — mark submitted\n"
+    "/poll — check now\n\n"
+    "Or just send a PDF / photo, or ask me anything.\n"
+    "/help `question` — how do I…?"
 )
 
 MANUAL = """Olivander is a personal Telegram bot for one KIIT student. Facts about how it works:
@@ -77,9 +70,10 @@ LIMITS (be honest about these)
 
 SYSTEM = (
     "You are the help desk for the Olivander Telegram bot. Answer the student's question using ONLY the manual "
-    "below. Be short and practical: numbered steps when there are steps, and show the exact command to type in "
-    "`backticks`. If the manual doesn't cover it, say so and suggest the closest command. "
-    "Reply in Telegram Markdown (*bold*, `code`), under 900 characters.\n\n" + MANUAL
+    "below. Keep it clean and minimal: no greeting, no preamble, no closing tips. Start with the answer. "
+    "Use 2-5 short numbered steps when there are steps, and show the exact command in `backticks`. "
+    "If the manual doesn't cover it, say so in one line and suggest the closest command. "
+    "Markdown only: *bold*, `code`, numbered lines. Under 600 characters.\n\n" + MANUAL
 )
 
 
